@@ -3845,10 +3845,41 @@ const readAppIdFromCapsuleImages = (element) => {
 };
 // Returns an app id, null for "a non-game element is focused", or undefined
 // for "nothing is focused right now" (transitions) - the caller keeps state.
+// Game Glance's Spotlight Home (the "gh-" home screen) is one focusable row: the
+// highlighted game is the card it marks .gh-cap-sel, not the focused element.
+const readGameGlanceSelectedAppId = (doc) => {
+    try {
+        const root = doc.querySelector(".gh-root");
+        if (!root)
+            return undefined;
+        const card = root.querySelector(".gh-recents .gh-cap.gh-cap-sel");
+        if (!card)
+            return null; // the Library tile (or nothing) is selected
+        const key = Object.keys(card).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+        let node = key ? card[key] : null;
+        for (let depth = 0; node && depth < 6; depth += 1, node = node.return) {
+            const id = Number(node.memoizedProps?.game?.appId);
+            if (Number.isFinite(id) && id !== 0) {
+                const unsigned = id < 0 ? id >>> 0 : id;
+                if (isKnownLibraryApp(unsigned))
+                    return unsigned;
+                if (isKnownLibraryApp(id))
+                    return id;
+            }
+        }
+        return readAppIdFromCapsuleImages(card);
+    }
+    catch {
+        return undefined;
+    }
+};
 const readFocusedLibraryAppId = () => {
     const doc = getGamepadMainDocument();
     if (!doc)
         return undefined;
+    const gameGlance = readGameGlanceSelectedAppId(doc);
+    if (gameGlance !== undefined)
+        return gameGlance;
     const candidates = [];
     if (doc.activeElement && doc.activeElement !== doc.body)
         candidates.push(doc.activeElement);
