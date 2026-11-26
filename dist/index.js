@@ -2,7 +2,7 @@
 // @ts-ignore
 
 // Prevents it from being duplicated in output.
-const manifest = {"name":"ThemeDeck","author":"Your Name","flags":[],"api_version":1,"publish":{"tags":["music","theme","library"],"description":"ThemeDeck assigns local music to game pages, plus optional global and store-only tracks with independent controls.","image":"https://opengraph.githubassets.com/1/SteamDeckHomebrew/PluginLoader"}};
+const manifest = {"name":"ThemeDeckHome","author":"Hannah (fork of ThemeDeck by BrenticusMaximus)","flags":[],"api_version":1,"publish":{"tags":["music","theme","library"],"description":"Fork of ThemeDeck: plays a game's music when its tile is selected on the Home screen (PS5-style), plus game-page, global and store tracks.","image":"https://opengraph.githubassets.com/1/SteamDeckHomebrew/PluginLoader"}};
 const API_VERSION = 2;
 const internalAPIConnection = window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit;
 // Initialize
