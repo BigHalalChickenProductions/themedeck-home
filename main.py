@@ -59,6 +59,13 @@ class Plugin:
         self._global_track_key = "__global__"
         self._store_track_key = "__store__"
         self._settings_dir = Path(decky.DECKY_PLUGIN_SETTINGS_DIR)
+        # The original ThemeDeck's settings folder (kept by Decky even after
+        # that plugin is uninstalled). Used to import tracks and to reuse its
+        # already-installed YouTube tools.
+        original_dir = self._settings_dir.parent / "ThemeDeck"
+        self._original_settings_dir: Path | None = (
+            None if original_dir == self._settings_dir else original_dir
+        )
         self._tracks_file = self._settings_dir / "tracks.json"
         self._youtube_support_settings_file = (
             self._settings_dir / "youtube-support.json"
@@ -95,7 +102,11 @@ class Plugin:
             if old_dir.resolve() == self._settings_dir.resolve():
                 return
             old_tracks = old_dir / "tracks.json"
-            if self._tracks_file.exists() or not old_tracks.is_file():
+            marker = self._settings_dir / ".imported-from-themedeck"
+            # Builds before 4.2.1 sent every request to the original plugin's
+            # backend, so its tracks.json is the up-to-date one. Import (or
+            # re-import) it exactly once, tracked by a marker file.
+            if marker.exists() or not old_tracks.is_file():
                 return
             self._settings_dir.mkdir(parents=True, exist_ok=True)
             for name in ("downloads", "previews"):
@@ -113,6 +124,7 @@ class Plugin:
             text = text.replace(old_prefix, new_prefix)
             json.loads(text)  # never write a broken file
             self._tracks_file.write_text(text, encoding="utf-8")
+            marker.write_text("imported\n", encoding="utf-8")
             self._log_info(f"Imported tracks from original ThemeDeck at {old_dir}")
         except Exception as error:  # migration must never block startup
             try:
@@ -183,8 +195,32 @@ class Plugin:
         except Exception as error:
             return {"ok": False, "current": self._installed_version(), "error": str(error)}
 
+    def _adopt_original_youtube_tools(self) -> None:
+        """Copy the original ThemeDeck's portable YouTube tools if we lack them.
+
+        Deno and the standalone yt-dlp binary are self-contained and can be
+        copied. The yt-dlp virtualenv cannot be moved, so it is used in place
+        as a fallback instead (see _resolve_yt_dlp_invocation).
+        """
+        old_dir = self._original_settings_dir
+        if not old_dir or not old_dir.is_dir():
+            return
+        try:
+            old_deno = old_dir / "deno"
+            if not self._deno_path.exists() and (old_deno / "bin" / "deno").is_file():
+                shutil.copytree(old_deno, self._settings_dir / "deno", dirs_exist_ok=True)
+                self._log_info("Reused Deno from original ThemeDeck")
+            old_yt = old_dir / "bin" / "yt-dlp"
+            if not self._yt_dlp_path.exists() and old_yt.is_file():
+                self._bin_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(old_yt, self._yt_dlp_path)
+                self._log_info("Reused yt-dlp binary from original ThemeDeck")
+        except Exception as error:
+            self._log_info(f"Could not reuse original YouTube tools: {error}")
+
     async def _main(self) -> None:
         self._migrate_from_original_themedeck()
+        self._adopt_original_youtube_tools()
         self._settings_dir.mkdir(parents=True, exist_ok=True)
         self._bin_dir.mkdir(parents=True, exist_ok=True)
         self._downloads_dir.mkdir(parents=True, exist_ok=True)
@@ -1739,8 +1775,13 @@ class Plugin:
             "venv": [str(self._yt_venv_yt_dlp)],
             "local": [str(self._yt_dlp_path)],
             "system": [shutil.which("yt-dlp"), str(Path.home() / ".local" / "bin" / "yt-dlp")],
+            "original": [
+                str(self._original_settings_dir / "ytvenv" / "bin" / "yt-dlp")
+                if self._original_settings_dir
+                else ""
+            ],
         }
-        order = ["venv", "system", "local"]
+        order = ["venv", "system", "local", "original"]
         preferred = self._preferred_yt_dlp_source
         if preferred in order:
             order.remove(preferred)
@@ -1753,6 +1794,8 @@ class Plugin:
 
     def _resolve_deno_path(self) -> Path | None:
         candidates: list[Path] = [self._deno_path]
+        if self._original_settings_dir:
+            candidates.append(self._original_settings_dir / "deno" / "bin" / "deno")
         system_deno = shutil.which("deno")
         if system_deno:
             candidates.append(Path(system_deno))
