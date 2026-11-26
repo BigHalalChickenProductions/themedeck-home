@@ -1,0 +1,15 @@
+{
+  "name": "ThemeDeck Home",
+  "author": "Hannah (fork of ThemeDeck by BrenticusMaximus)",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "music",
+      "theme",
+      "library"
+    ],
+    "description": "Fork of ThemeDeck: plays a game's music when its tile is selected on the Home screen (PS5-style), plus game-page, global and store tracks.",
+    "image": "https://opengraph.githubassets.com/1/SteamDeckHomebrew/PluginLoader"
+  }
+}
