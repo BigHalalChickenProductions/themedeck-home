@@ -4845,6 +4845,117 @@ const useNowPlayingCardSettings = () => {
     }, []);
     return [settings, update];
 };
+// ---------------------------------------------------------------------------
+// In-plugin updater: checks this fork's GitHub releases and hands the zip to
+// Decky's own installer (same code path as "Install Plugin from URL"), which
+// shows Decky's normal install confirmation.
+// ---------------------------------------------------------------------------
+const UPDATE_PLUGIN_NAME = "ThemeDeckHome";
+const DECKY_INSTALL_TYPE_UPDATE = 2;
+const checkForUpdateBackend = callable("check_for_update");
+let updateCheckCache = null;
+let updateCheckInFlight = null;
+let updateNotifiedVersion = "";
+const compareVersions = (a, b) => {
+    const parse = (v) => String(v || "").replace(/^v/i, "").split(/[.\-+]/).map((part) => Number.parseInt(part, 10) || 0);
+    const pa = parse(a), pb = parse(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+        if (diff !== 0)
+            return diff > 0 ? 1 : -1;
+    }
+    return 0;
+};
+const runUpdateCheck = () => {
+    if (updateCheckInFlight)
+        return updateCheckInFlight;
+    updateCheckInFlight = (async () => {
+        try {
+            const result = await checkForUpdateBackend();
+            if (result?.ok) {
+                result.updateAvailable = !!result.version && compareVersions(result.version, result.current) > 0;
+            }
+            updateCheckCache = result;
+            return result;
+        }
+        catch (error) {
+            const result = { ok: false, error: getErrorMessage(error, "Update check failed") };
+            updateCheckCache = result;
+            return result;
+        }
+        finally {
+            updateCheckInFlight = null;
+        }
+    })();
+    return updateCheckInFlight;
+};
+const installPluginUpdate = async (info) => {
+    const backend = (window).DeckyBackend;
+    if (!backend?.call) {
+        throw new Error("This Decky version doesn't support in-plugin updates. Use Settings > Developer > Install Plugin from URL instead.");
+    }
+    // Decky shows its own "Install ThemeDeckHome?" confirmation after this.
+    await backend.call("utilities/install_plugin", info.asset_url, UPDATE_PLUGIN_NAME, info.version || "latest", "", DECKY_INSTALL_TYPE_UPDATE);
+};
+const notifyIfUpdateAvailable = async () => {
+    const info = await runUpdateCheck();
+    if (info?.ok && info.updateAvailable && updateNotifiedVersion !== info.version) {
+        updateNotifiedVersion = info.version;
+        toaster.toast({
+            title: "ThemeDeck Home update available",
+            body: `Version ${info.version} is ready. Open ThemeDeck Home in the Quick Access menu to install it.`,
+        });
+    }
+};
+const UpdateSection = () => {
+    const [info, setInfo] = SP_REACT.useState(updateCheckCache);
+    const [checking, setChecking] = SP_REACT.useState(false);
+    const [message, setMessage] = SP_REACT.useState("");
+    const check = SP_REACT.useCallback(async () => {
+        setChecking(true);
+        setMessage("");
+        try {
+            setInfo(await runUpdateCheck());
+        }
+        finally {
+            setChecking(false);
+        }
+    }, []);
+    SP_REACT.useEffect(() => {
+        if (!updateCheckCache)
+            void check();
+    }, [check]);
+    const install = async () => {
+        if (!info?.ok)
+            return;
+        try {
+            setMessage("Follow Decky's prompt to finish installing.");
+            await installPluginUpdate(info);
+        }
+        catch (error) {
+            setMessage(getErrorMessage(error, "Update failed"));
+        }
+    };
+    const current = info?.current || "unknown";
+    let status = "Checking for updates...";
+    if (!checking && info) {
+        if (!info.ok)
+            status = `Couldn't check for updates: ${info.error || "unknown error"}`;
+        else if (info.updateAvailable)
+            status = `Version ${info.version} is available (installed: ${current}).`;
+        else
+            status = `You're on the latest version (${current}).`;
+    }
+    const updateReady = !checking && !!info?.ok && !!info.updateAvailable;
+    return (SP_REACT.createElement(DFL.PanelSection, { title: "Updates" },
+        SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement("div", { style: { fontSize: "0.85rem", opacity: 0.85, width: "100%" } },
+                status,
+                message ? SP_REACT.createElement("div", { style: { marginTop: "0.3rem" } }, message) : null)),
+        SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.DialogButton, { disabled: checking, onClick: () => { void (updateReady ? install() : check()); } },
+                checking ? "Checking..." : updateReady ? `Install update ${info.version}` : "Check for updates"))));
+};
 const Content = () => {
     const { tracks, setTracks, globalTrack, setGlobalTrack, storeTrack, setStoreTrack, } = useTrackState();
     const [library, setLibrary] = SP_REACT.useState([]);
@@ -7287,13 +7398,16 @@ var index = definePlugin(() => {
     routerHook.addRoute("/themedeck/global", () => window.SP_REACT.createElement(ChangeGlobalTheme, null), { exact: true });
     routerHook.addRoute("/themedeck/store", () => window.SP_REACT.createElement(ChangeStoreTheme, null), { exact: true });
     routerHook.addRoute("/themedeck/:appid", () => window.SP_REACT.createElement(ChangeTheme, null), { exact: true });
+    window.setTimeout(() => {
+        void notifyIfUpdateAvailable();
+    }, 15000);
     return {
-        name: "ThemeDeck Home",
+        name: "ThemeDeckHome",
         titleView: (window.SP_REACT.createElement("div", { style: { display: "flex", flexDirection: "column", lineHeight: 1.1 } },
-            window.SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "ThemeDeck"),
+            window.SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "ThemeDeck Home"),
             window.SP_REACT.createElement("div", { style: { fontSize: "0.68rem", opacity: 0.72, marginTop: "0.1rem" } }, BUILD_LABEL.replace(/^ThemeDeck Build\s*/, "")))),
         icon: window.SP_REACT.createElement(FaMusic, null),
-        content: window.SP_REACT.createElement(Content, null),
+        content: window.SP_REACT.createElement(window.SP_REACT.Fragment, null, window.SP_REACT.createElement(Content, null), window.SP_REACT.createElement(UpdateSection, null)),
         onDismount() {
             routerHook.removeGlobalComponent("ThemeDeckNowPlaying");
             stopDeckShelves();

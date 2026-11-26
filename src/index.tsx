@@ -5292,6 +5292,117 @@ const useNowPlayingCardSettings = (): [
 };
 
 
+// ---------------------------------------------------------------------------
+// In-plugin updater: checks this fork's GitHub releases and hands the zip to
+// Decky's own installer (same code path as "Install Plugin from URL"), which
+// shows Decky's normal install confirmation.
+// ---------------------------------------------------------------------------
+const UPDATE_PLUGIN_NAME = "ThemeDeckHome";
+const DECKY_INSTALL_TYPE_UPDATE = 2;
+const checkForUpdateBackend = callable<[], any>("check_for_update");
+let updateCheckCache: any = null;
+let updateCheckInFlight: Promise<any> | null = null;
+let updateNotifiedVersion = "";
+const compareVersions = (a: string, b: string): number => {
+    const parse = (v: string) => String(v || "").replace(/^v/i, "").split(/[.\-+]/).map((part) => Number.parseInt(part, 10) || 0);
+    const pa = parse(a), pb = parse(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+        if (diff !== 0)
+            return diff > 0 ? 1 : -1;
+    }
+    return 0;
+};
+const runUpdateCheck = (): Promise<any> => {
+    if (updateCheckInFlight)
+        return updateCheckInFlight;
+    updateCheckInFlight = (async () => {
+        try {
+            const result: any = await checkForUpdateBackend();
+            if (result?.ok) {
+                result.updateAvailable = !!result.version && compareVersions(result.version, result.current) > 0;
+            }
+            updateCheckCache = result;
+            return result;
+        }
+        catch (error) {
+            const result = { ok: false, error: getErrorMessage(error, "Update check failed") };
+            updateCheckCache = result;
+            return result;
+        }
+        finally {
+            updateCheckInFlight = null;
+        }
+    })();
+    return updateCheckInFlight;
+};
+const installPluginUpdate = async (info: any) => {
+    const backend = (window as any).DeckyBackend;
+    if (!backend?.call) {
+        throw new Error("This Decky version doesn't support in-plugin updates. Use Settings > Developer > Install Plugin from URL instead.");
+    }
+    // Decky shows its own "Install ThemeDeckHome?" confirmation after this.
+    await backend.call("utilities/install_plugin", info.asset_url, UPDATE_PLUGIN_NAME, info.version || "latest", "", DECKY_INSTALL_TYPE_UPDATE);
+};
+const notifyIfUpdateAvailable = async () => {
+    const info = await runUpdateCheck();
+    if (info?.ok && info.updateAvailable && updateNotifiedVersion !== info.version) {
+        updateNotifiedVersion = info.version;
+        toaster.toast({
+            title: "ThemeDeck Home update available",
+            body: `Version ${info.version} is ready. Open ThemeDeck Home in the Quick Access menu to install it.`,
+        });
+    }
+};
+const UpdateSection = () => {
+  const [info, setInfo] = useState<any>(updateCheckCache);
+  const [checking, setChecking] = useState(false);
+  const [message, setMessage] = useState("");
+  const check = useCallback(async () => {
+    setChecking(true);
+    setMessage("");
+    try {
+      setInfo(await runUpdateCheck());
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (!updateCheckCache) void check();
+  }, [check]);
+  const install = async () => {
+    if (!info?.ok) return;
+    try {
+      setMessage("Follow Decky's prompt to finish installing.");
+      await installPluginUpdate(info);
+    } catch (error) {
+      setMessage(getErrorMessage(error, "Update failed"));
+    }
+  };
+  const current = info?.current || "unknown";
+  let status = "Checking for updates...";
+  if (!checking && info) {
+    if (!info.ok) status = `Couldn't check for updates: ${info.error || "unknown error"}`;
+    else if (info.updateAvailable) status = `Version ${info.version} is available (installed: ${current}).`;
+    else status = `You're on the latest version (${current}).`;
+  }
+  const updateReady = !checking && !!info?.ok && !!info.updateAvailable;
+  return (
+    <PanelSection title="Updates">
+      <PanelSectionRow>
+        <div style={{ fontSize: "0.85rem", opacity: 0.85, width: "100%" }}>
+          {status}
+          {message ? <div style={{ marginTop: "0.3rem" }}>{message}</div> : null}
+        </div>
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DialogButton disabled={checking} onClick={() => { void (updateReady ? install() : check()); }}>
+          {checking ? "Checking..." : updateReady ? `Install update ${info.version}` : "Check for updates"}
+        </DialogButton>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+};
 const Content = () => {
   const {
     tracks,
@@ -8557,18 +8668,27 @@ export default definePlugin(() => {
     { exact: true }
   );
 
+  window.setTimeout(() => {
+    void notifyIfUpdateAvailable();
+  }, 15000);
+
   return {
-    name: "ThemeDeck Home",
+    name: "ThemeDeckHome",
     titleView: (
       <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
-        <div className={staticClasses.Title}>ThemeDeck</div>
+        <div className={staticClasses.Title}>ThemeDeck Home</div>
         <div style={{ fontSize: "0.68rem", opacity: 0.72, marginTop: "0.1rem" }}>
           {BUILD_LABEL.replace(/^ThemeDeck Build\s*/, "")}
         </div>
       </div>
     ),
     icon: <FaMusic />,
-    content: <Content />,
+    content: (
+      <>
+        <Content />
+        <UpdateSection />
+      </>
+    ),
     onDismount() {
       routerHook.removeGlobalComponent("ThemeDeckNowPlaying");
       stopDeckShelves();

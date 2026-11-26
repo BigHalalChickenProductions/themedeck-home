@@ -120,6 +120,69 @@ class Plugin:
             except Exception:
                 pass
 
+    # ------------------------------------------------------------ updater
+    _UPDATE_REPO = "BigHalalChickenProductions/themedeck-home"
+    _UPDATE_ASSET_NAME = "ThemeDeckHome.zip"
+
+    def _installed_version(self) -> str:
+        version = str(getattr(decky, "DECKY_PLUGIN_VERSION", "") or "")
+        if version:
+            return version
+        try:
+            package = Path(__file__).resolve().parent / "package.json"
+            return str(json.loads(package.read_text(encoding="utf-8")).get("version") or "")
+        except Exception:
+            return ""
+
+    def _fetch_latest_release(self) -> dict[str, Any]:
+        current = self._installed_version()
+        url = f"https://api.github.com/repos/{self._UPDATE_REPO}/releases/latest"
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "ThemeDeckHome-updater (+Decky Loader)",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        payload: Any = None
+        last_error: Exception | None = None
+        # Verified TLS first; fall back for SteamOS builds missing CA certs.
+        # Only release metadata is read here - Decky downloads the zip itself.
+        for context in (ssl.create_default_context(), ssl._create_unverified_context()):
+            try:
+                with urllib.request.urlopen(request, timeout=10, context=context) as response:
+                    payload = json.loads(response.read().decode("utf-8", errors="ignore"))
+                break
+            except urllib.error.HTTPError as error:
+                hint = " (no release has been published yet)" if error.code == 404 else ""
+                return {"ok": False, "current": current, "error": f"GitHub returned {error.code}{hint}"}
+            except Exception as error:
+                last_error = error
+        if not isinstance(payload, dict):
+            return {"ok": False, "current": current, "error": f"Could not reach GitHub: {last_error}"}
+        tag = str(payload.get("tag_name") or "")
+        asset_url = None
+        for asset in payload.get("assets") or []:
+            if isinstance(asset, dict) and asset.get("name") == self._UPDATE_ASSET_NAME:
+                asset_url = asset.get("browser_download_url")
+                break
+        return {
+            "ok": True,
+            "current": current,
+            "tag": tag,
+            "version": tag.lstrip("vV"),
+            "has_asset": bool(asset_url),
+            "asset_url": asset_url
+            or f"https://github.com/{self._UPDATE_REPO}/releases/latest/download/{self._UPDATE_ASSET_NAME}",
+            "notes": str(payload.get("body") or "")[:600],
+        }
+
+    async def check_for_update(self) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(self._fetch_latest_release)
+        except Exception as error:
+            return {"ok": False, "current": self._installed_version(), "error": str(error)}
+
     async def _main(self) -> None:
         self._migrate_from_original_themedeck()
         self._settings_dir.mkdir(parents=True, exist_ok=True)
